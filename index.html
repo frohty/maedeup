@@ -227,7 +227,7 @@
   <div class="hint" id="usage" style="margin-top:10px"></div>
   <div class="hint">재료 목록만 보내면 상대는 내 단가만 받고, 작품 기록은 넘어가지 않아요. 가져오기는 어떤 파일인지 알아서 구분합니다.</div>
 
-  <div class="ver">매듭기록장 · v52</div>
+  <div class="ver">매듭기록장 · v53</div>
 </section>
 
 <!-- ═══ 작품 목록 ═══ -->
@@ -321,6 +321,7 @@
   <div class="card" id="etcCard">
     <div class="head"><span class="cap">기타비용</span><button class="link" id="btnEtc">+ 항목 추가</button></div>
     <div id="etcs"></div>
+    <div class="total"><span>기타비용 합계</span><span style="color:var(--gold)" id="etcSum">0원</span></div>
   </div>
 
   <div class="card" id="priceCard">
@@ -1481,22 +1482,27 @@ function renderEtc(){
   const box = $('etcs'); box.innerHTML = '';
   S.etc.forEach(x=>{
     const el = document.createElement('div');
-    el.className = 'row'; el.style.marginBottom='8px'; el.dataset.id = x.id;
+    el.className = 'mat'; el.dataset.id = x.id;
     el.innerHTML =
-      '<input type="text" data-f="name" placeholder="예: 택배비, 부자재" value="'+esc(x.name)+'">' +
-      '<div class="unitwrap" style="max-width:110px"><input class="num" type="text" inputmode="decimal" data-f="amount" placeholder="금액" value="'+esc(x.amount)+'"><span class="suf">원</span></div>' +
-      '<button class="x" data-x>×</button>';
+      '<div class="row" style="margin-bottom:8px">' +
+        '<input type="text" data-f="name" placeholder="예: 택배비, 포장재" value="'+esc(x.name)+'">' +
+        '<button class="x" data-x>×</button>' +
+      '</div>' +
+      '<div class="row">' +
+        '<span class="lab">금액</span>' +
+        '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-f="amount" placeholder="0" value="'+esc(x.amount)+'"><span class="suf">원</span></div>' +
+      '</div>';
     box.appendChild(el);
   });
 }
 $('etcs').addEventListener('input', e=>{
-  const el = e.target.closest('.row'); if(!el) return;
+  const el = e.target.closest('.mat'); if(!el) return;
   const x = S.etc.find(v=>v.id===el.dataset.id); const f = e.target.dataset.f;
   if(x&&f){ x[f]=e.target.value; calc(); queueSave(); }
 });
 $('etcs').addEventListener('click', e=>{
   if(!e.target.closest('[data-x]')) return;
-  const el = e.target.closest('.row');
+  const el = e.target.closest('.mat');
   if(!askDelete('이 항목')) return;
   S.etc = S.etc.filter(v=>v.id!==el.dataset.id);
   renderEtc(); calc(); queueSave();
@@ -1590,6 +1596,7 @@ function calc(){
     }
   });
   const etcSum = S.etc.reduce((a,b)=>a+n(b.amount),0);
+  if($('etcSum')) $('etcSum').textContent = won(etcSum)+'원';
   const cost = material + labor + etcSum;
 
   const mr = Math.min(Math.max(n(S.margin),0),90)/100;
