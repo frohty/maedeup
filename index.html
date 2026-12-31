@@ -240,7 +240,7 @@
   <div class="hint" id="usage" style="margin-top:10px"></div>
   <div class="hint">재료 목록만 보내면 상대는 내 단가만 받고, 작품 기록은 넘어가지 않아요. 가져오기는 어떤 파일인지 알아서 구분합니다.</div>
 
-  <div class="ver">매듭기록장 · v65</div>
+  <div class="ver">매듭기록장 · v66</div>
 </section>
 
 <!-- ═══ 작품 목록 ═══ -->
@@ -864,9 +864,15 @@ function libStock(l){ return libBought(l) - n(l.used) + n(l.stockAdj); }
 function libLow(l){ return n(l.lowAt) > 0 && libStock(l) <= n(l.lowAt); }
 function lowStockList(){ return lib.filter(libLow); }
 /* 작품 하나를 만들었을 때 재료를 빼거나 되돌리기 */
-function useStock(data, sign){
+/* 주문마다 고르는 재료 */
+function optMats(data){ return (data && data.materials || []).filter(m=>m.opt && libOf(m.libId)); }
+function itemLib(it, m){
+  const id = it && it.mats && it.mats[m.id];
+  return libOf(id) || libOf(m.libId);
+}
+function useStock(data, sign, item){
   (data.materials||[]).forEach(m=>{
-    const l = libOf(m.libId);
+    const l = itemLib(item, m);
     if(!l || !n(m.used)) return;
     l.used = n(l.used) + sign * n(m.used);
     if(l.used < 0) l.used = 0;
@@ -1556,7 +1562,12 @@ function renderMats(){
               '<span class="buyinfo">' + esc(uu.label || '구매') + '  ' +
               (uu.unit>0 ? esc(r.unit)+'당 '+perUnit(uu.unit)+'원' : '-') +
               (libLow(lrec) ? '  ·  <span class="mg low">남은 '+perUnit(libStock(lrec))+esc(r.unit)+' ⚠</span>' : '') +
-              '</span></div>';
+              '</span></div>' +
+              '<div class="row" style="margin-bottom:8px">' +
+                '<button class="chip'+(m.opt?' on':'')+'" data-opt>주문마다 고르기</button>' +
+                '<span style="font-size:11.5px;color:var(--sub);flex:1;min-width:0">' +
+                  (m.opt ? '주문 등록·제작중에서 바꿀 수 있어요' : '같은 자리에 다른 걸 쓰면 켜세요') +
+                '</span></div>';
     }else{
       html +=
         '<div class="row" style="margin-bottom:8px">' +
@@ -1866,7 +1877,7 @@ function calc(){
 }
 
 /* ── 재료 고르기 (사진이 보이는 목록) ── */
-let matPickId = null;
+let matPickId = null, matPickMode = 'mat', matPickOi = 0, matPickMatId = '', matPickSale = null;
 function renderMatPick(){
   const q = ($('matPickSearch').value||'').trim();
   const rows = lib.filter(l=> !q || (l.name||'').indexOf(q) >= 0);
@@ -1886,14 +1897,50 @@ function renderMatPick(){
 }
 $('mats').addEventListener('click', e=>{
   const b = e.target.closest('[data-libpick]'); if(!b) return;
+  matPickMode = 'mat';
   matPickId = e.target.closest('.mat').dataset.id;
   $('matPickSearch').value = '';
+  $('matPickDirect').hidden = false;
   renderMatPick();
   $('matPickModal').hidden = false;
+});
+$('mats').addEventListener('click', e=>{
+  const b = e.target.closest('[data-opt]'); if(!b) return;
+  const m = S.materials.find(x=>x.id===e.target.closest('.mat').dataset.id); if(!m) return;
+  m.opt = !m.opt;
+  renderMats(); queueSave();
+  flash(m.opt ? '주문마다 고를 수 있어요' : '작품에 적힌 재료만 써요');
 });
 $('matPickSearch').addEventListener('input', renderMatPick);
 $('matPickList').addEventListener('click', e=>{
   const row = e.target.closest('[data-lp]'); if(!row) return;
+  if(matPickMode === 'sale'){
+    const it = saleDraft && saleDraft.items[matPickOi]; if(!it) return;
+    it.mats = it.mats || {};
+    it.mats[matPickMatId] = row.dataset.lp;
+    $('matPickModal').hidden = true;
+    renderSaleItems();
+    return;
+  }
+  if(matPickMode === 'make'){
+    const x = matPickSale; if(!x) return;
+    const it = (x.items||[])[matPickOi]; if(!it) return;
+    const w = works.find(v=>v.id===x.workId);
+    const mm = w && (w.data.materials||[]).find(v=>v.id===matPickMatId);
+    if(it.done && mm && n(mm.used)){
+      const oldL = itemLib(it, mm);
+      if(oldL) oldL.used = Math.max(0, n(oldL.used) - n(mm.used));
+    }
+    it.mats = it.mats || {};
+    it.mats[matPickMatId] = row.dataset.lp;
+    if(it.done && mm && n(mm.used)){
+      const newL = itemLib(it, mm);
+      if(newL) newL.used = n(newL.used) + n(mm.used);
+    }
+    $('matPickModal').hidden = true;
+    renderMaking(); renderLib(); renderHome(); queueSave();
+    return;
+  }
   const m = S.materials.find(x=>x.id===matPickId); if(!m) return;
   m.libId = row.dataset.lp;
   $('matPickModal').hidden = true;
@@ -2878,6 +2925,7 @@ function renderMaking(){
       return c ? c.css : '';
     };
     const made = items.filter(i=>i.done).length;
+    const opts = w ? optMats(w.data) : [];
     return '<div class="todo" data-id="'+x.id+'" style="display:block">' +
       '<div class="row" style="align-items:flex-start">' +
         '<button class="tick" data-done></button>' +
@@ -2897,7 +2945,14 @@ function renderMaking(){
               '<button class="otick'+(it.done?' on':'')+'">'+(it.done?'✓':'')+'</button>' +
               '<span class="osw"'+(css?' style="background:'+css+'"':'')+' ></span>' +
               '<span class="'+(it.done?'odone':'')+'" style="flex:1;min-width:0;font-size:14px;font-weight:600">'+esc(txt)+'</span>' +
-            '</div>';
+            '</div>' +
+            (opts.length
+              ? '<div style="margin:0 0 8px 34px">' + opts.map(m=>{
+                  const l = itemLib(it, m);
+                  return '<button class="link" data-mi="'+i+'" data-mm="'+esc(m.id)+'" style="font-size:11.5px;padding:0;font-weight:600">' +
+                    esc(l ? (l.name||'(이름 없음)') : '재료 고르기') + ' \u25be</button>';
+                }).join('<br>') + '</div>'
+              : '');
           }).join('') +
           '<div class="row" style="justify-content:space-between;padding-top:8px">' +
             '<span style="font-size:12px;color:var(--sub);font-weight:700">'+made+' / '+items.length+' 만듦</span>' +
@@ -2911,13 +2966,23 @@ function renderMaking(){
 $('makingList').addEventListener('click', e=>{
   const row = e.target.closest('.todo'); if(!row) return;
   const x = sales.find(v=>v.id===row.dataset.id); if(!x) return;
+  const mb = e.target.closest('[data-mm]');
+  if(mb){
+    matPickMode = 'make'; matPickSale = x;
+    matPickOi = +mb.dataset.mi; matPickMatId = mb.dataset.mm;
+    $('matPickSearch').value = '';
+    $('matPickDirect').hidden = true;
+    renderMatPick();
+    $('matPickModal').hidden = false;
+    return;
+  }
   const line = e.target.closest('[data-oix]');
   if(line){
     const it = (x.items||[])[+line.dataset.oix];
     if(it){
       it.done = !it.done;
       const w = works.find(v=>v.id===x.workId);
-      if(w) useStock(w.data, it.done ? 1 : -1);
+      if(w) useStock(w.data, it.done ? 1 : -1, it);
       renderMaking(); renderLib(); renderHome(); queueSave();
     }
     return;
@@ -2926,7 +2991,7 @@ $('makingList').addEventListener('click', e=>{
   x.status = 'done';
   const w2 = works.find(v=>v.id===x.workId);
   (x.items||[]).forEach(i=>{
-    if(!i.done){ i.done = true; if(w2) useStock(w2.data, 1); }
+    if(!i.done){ i.done = true; if(w2) useStock(w2.data, 1, i); }
   });
   renderMaking(); renderLib(); renderHome(); queueSave(); flash('발송완료로 바꿨어요');
 });
@@ -2988,6 +3053,8 @@ function renderSaleItems(){
   syncItems();
   $('oCap').textContent = '주문 내용  ' + saleDraft.items.length + '개';
   $('oSameAll').hidden = saleDraft.items.length < 2;
+  const sw0 = works.find(v=>v.id === (saleEdit ? saleEdit.workId : curId)) || cur();
+  const opts = optMats(sw0 && sw0.data);
   $('sItems').innerHTML = saleDraft.items.map((it,i)=>{
     const css = colorSwatch(it.color);
     return '<div class="oitem" data-oi="'+i+'">' +
@@ -2998,10 +3065,27 @@ function renderSaleItems(){
           '<span'+(it.color?'':' style="color:var(--sub);font-weight:500"')+'>'+esc(it.color || '색상 고르기')+'</span>' +
         '</button>' +
       '</div>' +
+      opts.map(m=>{
+        const l = itemLib(it, m);
+        return '<button class="obtn" data-omat="'+esc(m.id)+'" style="width:100%;margin-bottom:8px">' +
+          '<span style="flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(l ? (l.name||'(이름 없음)') : '재료 고르기')+'</span>' +
+          '<span style="color:var(--sub)">\u25be</span></button>';
+      }).join('') +
       '<input class="memo" type="text" data-omemo placeholder="받는 사람 · 길이 · 요청 (선택)" value="'+esc(it.memo||'')+'">' +
     '</div>';
   }).join('');
 }
+$('sItems').addEventListener('click', e=>{
+  const row = e.target.closest('[data-oi]'); if(!row) return;
+  const mb = e.target.closest('[data-omat]'); if(!mb) return;
+  matPickMode = 'sale';
+  matPickOi = +row.dataset.oi;
+  matPickMatId = mb.dataset.omat;
+  $('matPickSearch').value = '';
+  $('matPickDirect').hidden = true;
+  renderMatPick();
+  $('matPickModal').hidden = false;
+});
 $('sItems').addEventListener('click', e=>{
   const row = e.target.closest('[data-oi]'); if(!row) return;
   if(!e.target.closest('[data-ocolor]')) return;
@@ -3018,7 +3102,10 @@ $('sItems').addEventListener('input', e=>{
 $('oSameAll').addEventListener('click', ()=>{
   const first = saleDraft.items[0];
   if(!first || !first.color) return flash('1번 색을 먼저 고르세요');
-  saleDraft.items.forEach(it=>{ it.color = first.color; });
+  saleDraft.items.forEach(it=>{
+    it.color = first.color;
+    it.mats = JSON.parse(JSON.stringify(first.mats || {}));
+  });
   renderSaleItems(); flash('모두 '+first.color+'으로 채웠어요');
 });
 
