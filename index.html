@@ -240,7 +240,7 @@
   <div class="hint" id="usage" style="margin-top:10px"></div>
   <div class="hint">재료 목록만 보내면 상대는 내 단가만 받고, 작품 기록은 넘어가지 않아요. 가져오기는 어떤 파일인지 알아서 구분합니다.</div>
 
-  <div class="ver">매듭기록장 · v67</div>
+  <div class="ver">매듭기록장 · v68</div>
 </section>
 
 <!-- ═══ 작품 목록 ═══ -->
@@ -972,11 +972,14 @@ function mark(view, id, mode){
   if(navBack) return;
   try { history.pushState(navState, ''); } catch(e){}
 }
-const MODALS = ['photoModal','colorModal','saleModal','shareModal'];
+/* 위에 떠 있는 창부터 차례로 — 뒤로가기는 맨 위 하나만 닫아요 */
+const MODALS = ['cropModal','photoModal','matPickModal','colorModal','saleModal','moneyModal','evtModal','shareModal'];
 function closeModals(){
-  let closed = false;
-  MODALS.forEach(id=>{ const el = $(id); if(el && !el.hidden){ el.hidden = true; closed = true; } });
-  return closed;
+  for(let i=0; i<MODALS.length; i++){
+    const el = $(MODALS[i]);
+    if(el && !el.hidden){ el.hidden = true; return true; }
+  }
+  return false;
 }
 window.addEventListener('popstate', e=>{
   if(closeModals()){ try { history.pushState(navState, ''); } catch(err){} return; }
