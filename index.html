@@ -240,7 +240,7 @@
   <div class="hint" id="usage" style="margin-top:10px"></div>
   <div class="hint">재료 목록만 보내면 상대는 내 단가만 받고, 작품 기록은 넘어가지 않아요. 가져오기는 어떤 파일인지 알아서 구분합니다.</div>
 
-  <div class="ver">매듭기록장 · v66</div>
+  <div class="ver">매듭기록장 · v67</div>
 </section>
 
 <!-- ═══ 작품 목록 ═══ -->
@@ -433,7 +433,7 @@
   <div class="card">
     <div class="head"><span class="cap">만들어야 할 것</span><span class="cap" id="makingCount"></span></div>
     <div id="makingList"></div>
-    <div class="hint">판매 등록에서 상태를 <b>제작중</b>으로 두면 여기에 모입니다. 다 만들면 왼쪽 네모를 눌러 발송완료로 바꾸세요.</div>
+    <div class="hint">만든 것은 <b>왼쪽 네모</b>를 눌러 체크하세요. 색상 글씨를 누르면 색을 바꿀 수 있어요. 다 만들면 맨 위 네모를 눌러 발송완료로 바꿉니다.</div>
   </div>
 </section>
 
@@ -2158,7 +2158,7 @@ $('pDel').addEventListener('click', ()=>{
 });
 
 /* ── 색상 고르기 ── */
-let colorTarget = null, colorMode = 'mat', colorIdx = 0;
+let colorTarget = null, colorMode = 'mat', colorIdx = 0, colorSale = null;
 /* 한 작품이 쓰는 실들의 색상표를 모두 모아서 */
 function workColors(data){
   const kinds = [];
@@ -2179,7 +2179,13 @@ function renderColorGrid(){
   const q = $('colorSearch').value.trim();
   const hit = c => !q || c.name.indexOf(q)>=0 || String(c.no)===q.replace(/^0+/,'');
   let list, chosen, cap;
-  if(colorMode === 'sale'){
+  if(colorMode === 'make'){
+    const x = colorSale; if(!x) return;
+    const w = works.find(v=>v.id===x.workId);
+    list = workColors(w ? w.data : S).filter(hit);
+    chosen = ((x.items||[])[colorIdx]||{}).color || '';
+    cap = (colorIdx+1) + '번 색상 고르기';
+  }else if(colorMode === 'sale'){
     const w = works.find(v=>v.id === (saleEdit ? saleEdit.workId : curId)) || cur();
     list = workColors(w ? w.data : S).filter(hit);
     chosen = (saleDraft.items[colorIdx]||{}).color || '';
@@ -2217,6 +2223,11 @@ $('mats').addEventListener('click', e=>{
 $('colorSearch').addEventListener('input', renderColorGrid);
 $('colorGrid').addEventListener('click', e=>{
   const b = e.target.closest('[data-color]'); if(!b) return;
+  if(colorMode === 'make'){
+    const it = colorSale && (colorSale.items||[])[colorIdx];
+    if(it) it.color = b.dataset.color;
+    $('colorModal').hidden = true; renderMaking(); queueSave(); return;
+  }
   if(colorMode === 'sale'){
     saleDraft.items[colorIdx].color = b.dataset.color;
     $('colorModal').hidden = true; renderSaleItems(); return;
@@ -2227,6 +2238,11 @@ $('colorGrid').addEventListener('click', e=>{
   renderMats(); calc(); queueSave();
 });
 $('colorClear').addEventListener('click', ()=>{
+  if(colorMode === 'make'){
+    const it = colorSale && (colorSale.items||[])[colorIdx];
+    if(it) it.color = '';
+    $('colorModal').hidden = true; renderMaking(); queueSave(); return;
+  }
   if(colorMode === 'sale'){
     saleDraft.items[colorIdx].color = '';
     $('colorModal').hidden = true; renderSaleItems(); return;
@@ -2944,14 +2960,16 @@ function renderMaking(){
             return '<div class="oline" data-oix="'+i+'">' +
               '<button class="otick'+(it.done?' on':'')+'">'+(it.done?'✓':'')+'</button>' +
               '<span class="osw"'+(css?' style="background:'+css+'"':'')+' ></span>' +
-              '<span class="'+(it.done?'odone':'')+'" style="flex:1;min-width:0;font-size:14px;font-weight:600">'+esc(txt)+'</span>' +
+              '<span class="'+(it.done?'odone':'')+'" data-ocol="'+i+'" style="flex:1;min-width:0;font-size:14px;font-weight:600">'+esc(txt)+'  \u25be</span>' +
             '</div>' +
             (opts.length
-              ? '<div style="margin:0 0 8px 34px">' + opts.map(m=>{
+              ? '<div style="margin:0 0 10px 34px">' + opts.map(m=>{
                   const l = itemLib(it, m);
-                  return '<button class="link" data-mi="'+i+'" data-mm="'+esc(m.id)+'" style="font-size:11.5px;padding:0;font-weight:600">' +
-                    esc(l ? (l.name||'(이름 없음)') : '재료 고르기') + ' \u25be</button>';
-                }).join('<br>') + '</div>'
+                  return '<button class="obtn" data-mi="'+i+'" data-mm="'+esc(m.id)+'" style="width:100%;margin-bottom:6px">' +
+                    '<span style="flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+                      esc(l ? (l.name||'(이름 없음)') : '재료 고르기') + '</span>' +
+                    '<span style="color:var(--sub)">\u25be</span></button>';
+                }).join('') + '</div>'
               : '');
           }).join('') +
           '<div class="row" style="justify-content:space-between;padding-top:8px">' +
@@ -2980,6 +2998,13 @@ $('makingList').addEventListener('click', e=>{
   if(line){
     const it = (x.items||[])[+line.dataset.oix];
     if(it){
+      if(!e.target.closest('.otick')){
+        colorMode = 'make'; colorSale = x; colorIdx = +line.dataset.oix;
+        $('colorSearch').value = '';
+        renderColorGrid();
+        $('colorModal').hidden = false;
+        return;
+      }
       it.done = !it.done;
       const w = works.find(v=>v.id===x.workId);
       if(w) useStock(w.data, it.done ? 1 : -1, it);
