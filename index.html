@@ -163,6 +163,9 @@
   .cdot2{width:30px;height:30px;border-radius:99px;border:2px solid transparent}
   .cdot2.on{border-color:var(--ink)}
   .oitem{background:#FAF8FC;border-radius:16px;padding:10px 12px;margin-bottom:8px}
+  .prow{background:#FAF8FC;border-radius:16px;padding:11px 12px;margin-bottom:8px}
+  .mg{font-size:13.5px;font-weight:800}
+  .mg.ok{color:#2E8B6F} .mg.low{color:var(--rose)}
   .onum{font-size:12px;color:var(--sub);font-weight:700;width:30px;flex:0 0 auto}
   .obtn{flex:1;display:flex;align-items:center;gap:9px;border:1px solid var(--line);background:#FBFAFD;border-radius:12px;padding:9px 11px;font-size:14.5px;font-weight:600;color:var(--ink);text-align:left}
   .osw{width:22px;height:22px;border-radius:99px;border:1px solid rgba(42,35,64,.15);flex:0 0 auto;background:#EFEBF4}
@@ -237,7 +240,7 @@
   <div class="hint" id="usage" style="margin-top:10px"></div>
   <div class="hint">재료 목록만 보내면 상대는 내 단가만 받고, 작품 기록은 넘어가지 않아요. 가져오기는 어떤 파일인지 알아서 구분합니다.</div>
 
-  <div class="ver">매듭기록장 · v55</div>
+  <div class="ver">매듭기록장 · v56</div>
 </section>
 
 <!-- ═══ 작품 목록 ═══ -->
@@ -348,6 +351,14 @@
 
     <div style="font-size:12px;color:var(--sub);margin:16px 0 8px">끝자리 올림</div>
     <div class="row" id="rounds"></div>
+  </div>
+
+  <div class="card" id="priceListCard">
+    <div class="head"><span class="cap">가격표</span><button class="link" id="btnPriceAdd">+ 가격 추가</button></div>
+    <div class="hint" style="margin:0 0 10px">파는 곳마다 값이 다를 때 여기에 적어두면, 원가가 바뀌어도 마진이 얼마인지 바로 보여요.</div>
+    <div id="prices"></div>
+    <div style="font-size:12px;color:var(--sub);margin:14px 0 8px">마진이 이 아래로 내려가면 알려줄게요</div>
+    <div class="sorts" id="minMargins"></div>
   </div>
 
   <button class="danger" id="delWork">이 작품 삭제</button>
@@ -623,6 +634,9 @@
     <div id="sItems"></div>
     <div class="hint" style="margin:2px 0 0">색을 누르면 이 작품에 쓴 실의 색상표가 떠요. 색이 같으면 비워둬도 됩니다.</div>
 
+    <div style="font-size:12px;color:var(--sub);margin:14px 0 6px">어떤 가격으로 팔았나요</div>
+    <div class="sorts" id="sPrices"></div>
+
     <div style="font-size:12px;color:var(--sub);margin:14px 0 6px">받은 금액</div>
     <div class="unitwrap"><input class="num" type="text" inputmode="decimal" id="sAmount"><span class="suf">원</span></div>
 
@@ -795,16 +809,34 @@ const blank = () => ({
   materials:[{id:uid(), libId:'', memo:'', name:'', unit:'m', buyCost:'', buyQty:'', used:''}],
   useLabor:true, labors:[{id:uid(), name:'매듭 작업', minutes:'', wage:''}],
   etc:[{id:uid(),name:'포장재',amount:''}],
-  margin:'40', fee:'', feeInPrice:true, roundUnit:'100', count:'1'
+  margin:'40', fee:'', feeInPrice:true, roundUnit:'100', count:'1', prices:[], minMargin:'30'
 });
 const cur = () => works.find(w=>w.id===curId);
 let S = blank();
 
 const libOf = id => lib.find(l=>l.id===id);
+/* 구매 이력 → 단가. basis: recent(최근 구매가) / avg(전체 평균) */
+function libBuys(l){
+  if(l.buys && l.buys.length) return l.buys;
+  if(n(l.cost) || n(l.qty)) return [{id:'old', date:'', cost:l.cost, qty:l.qty}];
+  return [];
+}
+function libUnit(l){
+  const buys = libBuys(l).filter(b=>n(b.qty) > 0);
+  if(!buys.length) return {cost:0, qty:0, unit:0};
+  if((l.basis||'recent') === 'avg'){
+    const c = buys.reduce((a,b)=>a+n(b.cost),0);
+    const q = buys.reduce((a,b)=>a+n(b.qty),0);
+    return {cost:c, qty:q, unit: q>0 ? c/q : 0};
+  }
+  const sorted = buys.slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
+  const last = sorted[sorted.length-1];
+  return {cost:n(last.cost), qty:n(last.qty), unit: n(last.cost)/n(last.qty)};
+}
 function resolved(m){
   const l = libOf(m.libId);
-  return l ? {name:l.name, unit:l.unit, cost:n(l.cost), qty:n(l.qty)}
-           : {name:m.name, unit:m.unit, cost:n(m.buyCost), qty:n(m.buyQty)};
+  if(l){ const u = libUnit(l); return {name:l.name, unit:l.unit, cost:u.cost, qty:u.qty}; }
+  return {name:m.name, unit:m.unit, cost:n(m.buyCost), qty:n(m.buyQty)};
 }
 
 /* ── 저장 ── */
@@ -926,6 +958,7 @@ function applyMode(){
   $('resultCard').hidden = rec;
   $('countCard').hidden = rec;
   $('priceCard').hidden = rec;
+  $('priceListCard').hidden = rec;
   $('etcCard').hidden = rec;
   $('btnSale').hidden = rec;
   $('btnDup').hidden = !rec;
@@ -954,7 +987,7 @@ function openWork(id, mode){
   if(!S.count) S.count = '1';
   $('cntVal').textContent = n(S.count) + '개';
   $('pick').hidden = true;
-  renderPhotos(); renderWorkCats(); renderMats(); renderLabors(); renderEtc(); renderSettings(); calc(); saleSummary();
+  renderPhotos(); renderWorkCats(); renderMats(); renderLabors(); renderEtc(); renderSettings(); calc(); renderPrices(); saleSummary();
   applyMode();
   show('work'); mark('work', id, detailMode);
 }
@@ -1130,17 +1163,16 @@ const LIB_SORTS = [['mine','내 순서'],['name','이름순'],['unit','단가순
 function libView(){
   const a = lib.map((l,i)=>({l:l, i:i}));
   if(libSort==='name') a.sort((x,y)=>(x.l.name||'힣').localeCompare(y.l.name||'힣','ko'));
-  else if(libSort==='unit') a.sort((x,y)=>{
-    const ux = n(x.l.qty)>0 ? n(x.l.cost)/n(x.l.qty) : 0;
-    const uy = n(y.l.qty)>0 ? n(y.l.cost)/n(y.l.qty) : 0;
-    return uy-ux;
-  });
+  else if(libSort==='unit') a.sort((x,y)=>libUnit(y.l).unit - libUnit(x.l).unit);
   return a;
 }
 let libOpen = null;
 let libClosed = {};
 function libRow(l, i, canMove){
-  const unitPrice = n(l.qty)>0 ? esc(l.unit)+'당 '+perUnit(n(l.cost)/n(l.qty))+'원' : '단가 미입력';
+  const u0 = libUnit(l);
+  const unitPrice = u0.unit>0
+    ? esc(l.unit)+'당 '+perUnit(u0.unit)+'원' + (libBuys(l).length>1 ? ' · '+libBuys(l).length+'회' : '')
+    : '단가 미입력';
   const open = libOpen === l.id;
   const pic = (l.photos||[])[0];
   let h = '<div class="libitem" data-id="'+l.id+'">' +
@@ -1163,10 +1195,34 @@ function libRow(l, i, canMove){
         '<input class="memo" type="text" data-f="shareName" placeholder="공유용 이름 (선택) 예: 네잎클로버 펜던트" value="'+esc(l.shareName||'')+'">' +
       '</div>' +
       '<div class="row" style="margin-bottom:8px">' +
-        '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-f="cost" placeholder="8500" value="'+esc(l.cost)+'"><span class="suf">원</span></div>' +
-        '<span style="color:var(--sub);font-size:13px">에</span>' +
-        '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-f="qty" placeholder="250" value="'+esc(l.qty)+'"><span class="suf">'+esc(l.unit)+'</span></div>' +
-        '<select data-f="unit">'+UNITS.map(u=>'<option'+(u===l.unit?' selected':'')+'>'+u+'</option>').join('')+'</select>' +
+        '<span style="font-size:12px;color:var(--sub);flex:0 0 auto">단위</span>' +
+        '<select data-f="unit" style="flex:1">'+UNITS.map(u=>'<option'+(u===l.unit?' selected':'')+'>'+u+'</option>').join('')+'</select>' +
+        '<span style="font-size:12px;color:var(--sub);flex:0 0 auto">기준</span>' +
+        '<select data-f="basis" style="flex:1">' +
+          [['recent','최근 구매가'],['avg','전체 평균']].map(([k,lb])=>
+            '<option value="'+k+'"'+((l.basis||'recent')===k?' selected':'')+'>'+lb+'</option>').join('') +
+        '</select>' +
+      '</div>' +
+      '<div class="head" style="margin:12px 0 6px">' +
+        '<span class="cap">구매 이력</span><button class="link" data-buyadd>+ 구매 추가</button>' +
+      '</div>' +
+      libBuys(l).map((b,bi)=>
+        '<div class="oitem" data-bi="'+bi+'">' +
+          '<div class="row" style="margin-bottom:8px">' +
+            '<input type="date" data-bf="date" value="'+esc(b.date||'')+'" style="flex:1;border:1px solid var(--line);background:#FBFAFD;border-radius:12px;padding:9px;font-size:14px;font-weight:600;color:var(--ink)">' +
+            '<button class="x" data-bdel>×</button>' +
+          '</div>' +
+          '<div class="row">' +
+            '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-bf="cost" placeholder="8500" value="'+esc(b.cost)+'"><span class="suf">원</span></div>' +
+            '<span style="color:var(--sub);font-size:13px">에</span>' +
+            '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-bf="qty" placeholder="250" value="'+esc(b.qty)+'"><span class="suf">'+esc(l.unit)+'</span></div>' +
+          '</div>' +
+          '<div class="each" style="margin-top:6px">'+(n(b.qty)>0 ? esc(l.unit)+'당 '+perUnit(n(b.cost)/n(b.qty))+'원' : '')+'</div>' +
+        '</div>').join('') +
+      '<div class="total" style="padding:4px 0 12px">' +
+        '<span style="font-size:13px;color:var(--sub);font-weight:600">' +
+          ((l.basis||'recent')==='avg' ? '전체 평균' : '최근 구매가') + '</span>' +
+        '<span style="color:var(--teal)">'+(libUnit(l).unit>0 ? esc(l.unit)+'당 '+perUnit(libUnit(l).unit)+'원' : '-')+'</span>' +
       '</div>' +
       '<div class="row" style="margin-bottom:10px">' +
         '<span style="font-size:12px;color:var(--sub);flex:0 0 auto">분류</span>' +
@@ -1221,8 +1277,26 @@ function renderLib(){
 $('libSearch').addEventListener('input', renderLib);
 function libChanged(e){
   const el = e.target.closest('.libitem'); if(!el) return;
-  const l = libOf(el.dataset.id); const f = e.target.dataset.f;
-  if(!l||!f) return;
+  const l = libOf(el.dataset.id); if(!l) return;
+  /* 구매 줄 */
+  const brow = e.target.closest('[data-bi]');
+  const bf = e.target.dataset.bf;
+  if(brow && bf){
+    if(!l.buys || !l.buys.length) l.buys = JSON.parse(JSON.stringify(libBuys(l)));
+    const b = l.buys[+brow.dataset.bi];
+    if(b){
+      b[bf] = e.target.value;
+      const ea = brow.querySelector('.each');
+      if(ea) ea.textContent = n(b.qty)>0 ? l.unit+'당 '+perUnit(n(b.cost)/n(b.qty))+'원' : '';
+      const up = el.querySelector('.lunit');
+      const u = libUnit(l);
+      if(up) up.textContent = u.unit>0 ? l.unit+'당 '+perUnit(u.unit)+'원'+(libBuys(l).length>1?' · '+libBuys(l).length+'회':'') : '단가 미입력';
+      renderMats(); calc(); queueSave();
+    }
+    return;
+  }
+  const f = e.target.dataset.f;
+  if(!f) return;
   l[f] = e.target.value;
   const hd = el.querySelector('.lname');
   if(hd) hd.textContent = l.name || '이름 없음';
@@ -1242,6 +1316,7 @@ function libChanged(e){
   }
   if(f==='palette') l.paletteSet = true;
   if(f==='group'){ l.groupSet = true; renderLib(); }
+  if(f==='basis'){ renderLib(); renderMats(); calc(); }
   if(f==='name' || f==='unit' || f==='palette') renderMats();
   queueSave();
 }
@@ -1264,6 +1339,22 @@ $('libSorts').addEventListener('click', e=>{
   libSort = b.dataset.ls; renderLib(); queueSave();
 });
 $('libs').addEventListener('click', e=>{
+  const addB = e.target.closest('[data-buyadd]');
+  if(addB){
+    const l = libOf(e.target.closest('.libitem').dataset.id);
+    l.buys = JSON.parse(JSON.stringify(libBuys(l)));
+    l.buys.push({id:uid(), date:today(), cost:'', qty:''});
+    renderLib(); renderMats(); calc(); queueSave(); return;
+  }
+  const delB = e.target.closest('[data-bdel]');
+  if(delB){
+    const el0 = e.target.closest('.libitem');
+    const l = libOf(el0.dataset.id);
+    if(!askDelete('이 구매 기록')) return;
+    l.buys = JSON.parse(JSON.stringify(libBuys(l)));
+    l.buys.splice(+e.target.closest('[data-bi]').dataset.bi, 1);
+    renderLib(); renderMats(); calc(); queueSave(); return;
+  }
   const rm = e.target.closest('[data-lrm]');
   if(rm){
     const l = libOf(e.target.closest('.libitem').dataset.id);
@@ -1305,7 +1396,7 @@ $('libs').addEventListener('click', e=>{
   renderLib(); renderMats(); queueSave();
 });
 $('btnLibAdd').addEventListener('click', ()=>{
-  const item = {id:uid(), name:'', unit:'m', cost:'', qty:'', palette:'none', group:'other'};
+  const item = {id:uid(), name:'', unit:'m', cost:'', qty:'', palette:'none', group:'other', basis:'recent', buys:[{id:uid(), date:today(), cost:'', qty:''}]};
   lib.push(item); libOpen = item.id; $('libSearch').value = '';
   renderLib(); renderMats(); queueSave();
 });
@@ -2032,7 +2123,8 @@ function renderSales(){
         '<span class="thumb" style="width:44px;height:44px;border-radius:12px">' +
           (t ? '<img src="'+t+'" alt="">' : '') + '</span>' +
         '<span style="flex:1;min-width:0">' +
-          '<span style="font-size:14px;font-weight:700">'+esc(x.name)+' ×'+n(x.qty||1)+'</span><br>' +
+          '<span style="font-size:14px;font-weight:700">'+esc(x.name)+' ×'+n(x.qty||1)+'</span>' +
+        (x.priceName ? ' <span class="badge" style="background:#B9B2CC">'+esc(x.priceName)+'</span>' : '') + '<br>' +
           '<span style="font-size:11.5px;color:var(--sub)">'+esc(who || '기록')+'</span>' +
           (((x.items||[]).filter(i=>i.color).length)
             ? '<br><span style="font-size:11.5px;color:var(--sub)">'+esc(x.items.map(i=>i.color||'미정').join(', '))+'</span>' : '') +
@@ -2698,6 +2790,23 @@ $('makingList').addEventListener('click', e=>{
 
 /* 판매 등록 팝업 */
 let saleDraft = null;
+function salePriceChips(){
+  const w = works.find(v=>v.id === (saleEdit ? saleEdit.workId : curId)) || cur();
+  const list = (w && w.data.prices) || [];
+  $('sPrices').innerHTML = list.filter(p=>n(p.amount)>0).map(p=>
+    '<button class="chip'+(saleDraft.priceName===p.name?' on':'')+'" data-sp2="'+esc(p.name||'')+'" data-amt="'+n(p.amount)+'">' +
+      esc(p.name || '이름 없음') + ' · ' + won(n(p.amount)) + '원</button>').join('') +
+    '<button class="chip'+(saleDraft.priceName?'':' on')+'" data-sp2="" data-amt="">직접 입력</button>';
+}
+$('sPrices').addEventListener('click', e=>{
+  const b = e.target.closest('[data-sp2]'); if(!b) return;
+  saleDraft.priceName = b.dataset.sp2 || '';
+  if(b.dataset.amt){
+    saleDraft.unit = n(b.dataset.amt);
+    $('sAmount').value = String(saleDraft.unit * saleDraft.qty);
+  }
+  salePriceChips();
+});
 function saleChips(){
   $('sCustomers').innerHTML = customers().map(c=>'<button class="chip" data-c="'+esc(c)+'">'+esc(c)+'</button>').join('');
   $('sChannels').innerHTML = CHANNELS.map(c=>'<button class="chip'+(saleDraft.channel===c?' on':'')+'" data-ch="'+c+'">'+c+'</button>').join('');
@@ -2772,7 +2881,8 @@ function openSaleForm(sale){
   if(sale){
     saleDraft = {qty:n(sale.qty)||1, status:sale.status||'done', channel:sale.channel||'',
                  unit: (n(sale.amount) / (n(sale.qty)||1)) || 0,
-                 items: JSON.parse(JSON.stringify(sale.items || []))};
+                 items: JSON.parse(JSON.stringify(sale.items || [])),
+                 priceName: sale.priceName || ''};
     $('sDate').value = sale.date || today();
     $('sQty').textContent = saleDraft.qty+'개';
     $('sAmount').value = String(n(sale.amount));
@@ -2783,7 +2893,7 @@ function openSaleForm(sale){
     $('saleDel').hidden = false;
   }else{
     const w = cur();
-    saleDraft = {qty:1, status:'done', channel:'', unit:w.price||0, items:[]};
+    saleDraft = {qty:1, status:'done', channel:'', unit:w.price||0, items:[], priceName:''};
     $('sDate').value = today();
     $('sQty').textContent = '1개';
     $('sAmount').value = String(w.price||0);
@@ -2794,6 +2904,7 @@ function openSaleForm(sale){
     $('saleDel').hidden = true;
   }
   saleChips();
+  salePriceChips();
   renderSaleItems();
   $('saleModal').hidden = false;
 }
@@ -2835,6 +2946,7 @@ $('saveSale').addEventListener('click', ()=>{
     date: $('sDate').value || today(),
     qty: saleDraft.qty,
     items: JSON.parse(JSON.stringify(saleDraft.items)),
+    priceName: saleDraft.priceName || '',
     amount: n($('sAmount').value),
     customer: $('sCustomer').value.trim(),
     channel: saleDraft.channel,
@@ -2879,6 +2991,75 @@ $('btnDup').addEventListener('click', ()=>{
   copy.etc.forEach(x=>x.id = uid());
   const w = {id:uid(), data:copy, price:cur().price, cost:cur().cost, updated:Date.now()};
   works.unshift(w); queueSave(); openWork(w.id, detailMode); flash('복제했어요');
+});
+
+/* ── 가격표 ── */
+function priceMargin(amount, feePct, cost){
+  const amt = n(amount);
+  if(amt <= 0) return null;
+  const net = amt - amt*(Math.min(n(feePct),90)/100);
+  return (net - cost) / amt * 100;
+}
+function renderPrices(){
+  const f = figuresFor(S);
+  const low = n(S.minMargin) || 0;
+  S.prices = S.prices || [];
+  $('prices').innerHTML = (S.prices.length ? S.prices : []).map((p,i)=>{
+    const mg = priceMargin(p.amount, p.fee, f.cost);
+    const net = n(p.amount) - n(p.amount)*(Math.min(n(p.fee),90)/100);
+    return '<div class="prow" data-pi="'+i+'">' +
+      '<div class="row" style="margin-bottom:8px">' +
+        '<input type="text" data-pf="name" placeholder="예: 스마트스토어" value="'+esc(p.name||'')+'">' +
+        '<button class="x" data-pdel>×</button>' +
+      '</div>' +
+      '<div class="row">' +
+        '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-pf="amount" placeholder="0" value="'+esc(p.amount||'')+'"><span class="suf">원</span></div>' +
+        '<div class="unitwrap" style="max-width:96px"><input class="num" type="text" inputmode="decimal" data-pf="fee" placeholder="0" value="'+esc(p.fee||'')+'"><span class="suf">%</span></div>' +
+      '</div>' +
+      '<div class="row" style="justify-content:space-between;margin-top:8px">' +
+        '<span style="font-size:12px;color:var(--sub)">'+(n(p.amount)>0 ? '정산 '+won(net)+'원' : '금액을 넣어주세요')+'</span>' +
+        (mg===null ? '' : '<span class="mg '+(mg < low ? 'low' : 'ok')+'">마진 '+mg.toFixed(0)+'%'+(mg < low ? '  ⚠' : '')+'</span>') +
+      '</div>' +
+    '</div>';
+  }).join('') || '<div class="hint" style="margin:0">아직 없어요. 위에서 추가하세요.</div>';
+  $('minMargins').innerHTML = ['20','25','30','35','40']
+    .map(v=>'<button class="chip'+(String(n(S.minMargin))===v?' on':'')+'" data-mm="'+v+'">'+v+'%</button>').join('');
+}
+$('btnPriceAdd').addEventListener('click', ()=>{
+  S.prices = S.prices || [];
+  const f = figuresFor(S);
+  S.prices.push({id:uid(), name:'', amount:String(f.price||''), fee:S.fee||''});
+  renderPrices(); queueSave();
+});
+$('prices').addEventListener('input', e=>{
+  const row = e.target.closest('[data-pi]'); if(!row) return;
+  const pf = e.target.dataset.pf; if(!pf) return;
+  const p = S.prices[+row.dataset.pi]; if(!p) return;
+  p[pf] = e.target.value;
+  if(pf !== 'name'){
+    const f = figuresFor(S);
+    const mg = priceMargin(p.amount, p.fee, f.cost);
+    const low = n(S.minMargin) || 0;
+    const net = n(p.amount) - n(p.amount)*(Math.min(n(p.fee),90)/100);
+    const spans = row.querySelectorAll('.row:last-child span');
+    if(spans[0]) spans[0].textContent = n(p.amount)>0 ? '정산 '+won(net)+'원' : '금액을 넣어주세요';
+    if(spans[1] && mg!==null){
+      spans[1].textContent = '마진 '+mg.toFixed(0)+'%'+(mg<low?'  ⚠':'');
+      spans[1].className = 'mg ' + (mg<low ? 'low' : 'ok');
+    }
+  }
+  queueSave();
+});
+$('prices').addEventListener('click', e=>{
+  const row = e.target.closest('[data-pi]'); if(!row) return;
+  if(!e.target.closest('[data-pdel]')) return;
+  if(!askDelete('이 가격')) return;
+  S.prices.splice(+row.dataset.pi, 1);
+  renderPrices(); queueSave();
+});
+$('minMargins').addEventListener('click', e=>{
+  const b = e.target.closest('[data-mm]'); if(!b) return;
+  S.minMargin = b.dataset.mm; renderPrices(); queueSave();
 });
 
 /* ── 만들 개수 (참고용) ── */
