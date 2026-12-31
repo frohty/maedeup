@@ -240,7 +240,7 @@
   <div class="hint" id="usage" style="margin-top:10px"></div>
   <div class="hint">재료 목록만 보내면 상대는 내 단가만 받고, 작품 기록은 넘어가지 않아요. 가져오기는 어떤 파일인지 알아서 구분합니다.</div>
 
-  <div class="ver">매듭기록장 · v64</div>
+  <div class="ver">매듭기록장 · v65</div>
 </section>
 
 <!-- ═══ 작품 목록 ═══ -->
@@ -1051,7 +1051,7 @@ $('backHome7').addEventListener('click', openHome);
 function renderHome(){
   showUsage();
   $('menu').innerHTML = menu.map((m,i)=>{
-    const sub = m.key==='lib' ? (lowStockList().length ? lowStockList().length+'개 모자라요' : '등록된 재료 '+lib.length+'개')
+    const sub = m.key==='lib' ? (lowStockList().length ? '<span style="color:var(--rose);font-weight:800">재료 '+lowStockList().length+'개 모자라요 \u26a0</span>' : '등록된 재료 '+lib.length+'개')
               : m.key==='sales' ? (unpaid().length ? '받을 돈 '+won(unpaidSum())+'원' : '이번 달 '+monthSales(ym(new Date())).length+'건')
               : m.key==='making' ? (making().length ? '만들 것 '+making().length+'건' : '지금은 없어요')
               : m.key==='record' ? '기록한 작품 '+works.length+'개'
