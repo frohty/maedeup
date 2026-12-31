@@ -240,7 +240,7 @@
   <div class="hint" id="usage" style="margin-top:10px"></div>
   <div class="hint">재료 목록만 보내면 상대는 내 단가만 받고, 작품 기록은 넘어가지 않아요. 가져오기는 어떤 파일인지 알아서 구분합니다.</div>
 
-  <div class="ver">매듭기록장 · v61</div>
+  <div class="ver">매듭기록장 · v62</div>
 </section>
 
 <!-- ═══ 작품 목록 ═══ -->
@@ -830,17 +830,47 @@ function libBuys(l){
   if(n(l.cost) || n(l.qty)) return [{id:'old', date:'', cost:l.cost, qty:l.qty}];
   return [];
 }
+const BASES = [['recent','최근 구매가'],['avg','전체 평균'],['pick','구매 하나 고르기'],['fixed','기준값 직접 넣기']];
 function libUnit(l){
+  const basis = l.basis || 'recent';
+  if(basis === 'fixed'){
+    const u = n(l.fixedUnit);
+    return {cost:u, qty:1, unit:u, label:'기준값'};
+  }
   const buys = libBuys(l).filter(b=>n(b.qty) > 0);
-  if(!buys.length) return {cost:0, qty:0, unit:0};
-  if((l.basis||'recent') === 'avg'){
+  if(!buys.length) return {cost:0, qty:0, unit:0, label:''};
+  if(basis === 'avg'){
     const c = buys.reduce((a,b)=>a+n(b.cost),0);
     const q = buys.reduce((a,b)=>a+n(b.qty),0);
-    return {cost:c, qty:q, unit: q>0 ? c/q : 0};
+    return {cost:c, qty:q, unit: q>0 ? c/q : 0, label:'전체 평균'};
+  }
+  if(basis === 'pick'){
+    const b = buys.find(x=>x.id === l.pickId) || buys[buys.length-1];
+    return {cost:n(b.cost), qty:n(b.qty), unit:n(b.cost)/n(b.qty), label:(b.date||'고른 구매')};
   }
   const sorted = buys.slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')));
   const last = sorted[sorted.length-1];
-  return {cost:n(last.cost), qty:n(last.qty), unit: n(last.cost)/n(last.qty)};
+  return {cost:n(last.cost), qty:n(last.qty), unit: n(last.cost)/n(last.qty), label:'최근 구매가'};
+}
+/* 기준값과 실제 구매가가 얼마나 벌어졌나 */
+function buyGap(l, b){
+  if((l.basis||'recent') !== 'fixed' || !n(l.fixedUnit) || !n(b.qty)) return null;
+  const u = n(b.cost)/n(b.qty);
+  return (u - n(l.fixedUnit)) / n(l.fixedUnit) * 100;
+}
+/* ── 재고 ── */
+function libBought(l){ return libBuys(l).reduce((a,b)=>a+n(b.qty),0); }
+function libStock(l){ return libBought(l) - n(l.used) + n(l.stockAdj); }
+function libLow(l){ return n(l.lowAt) > 0 && libStock(l) <= n(l.lowAt); }
+function lowStockList(){ return lib.filter(libLow); }
+/* 작품 하나를 만들었을 때 재료를 빼거나 되돌리기 */
+function useStock(data, sign){
+  (data.materials||[]).forEach(m=>{
+    const l = libOf(m.libId);
+    if(!l || !n(m.used)) return;
+    l.used = n(l.used) + sign * n(m.used);
+    if(l.used < 0) l.used = 0;
+  });
 }
 function resolved(m){
   const l = libOf(m.libId);
@@ -1021,7 +1051,7 @@ $('backHome7').addEventListener('click', openHome);
 function renderHome(){
   showUsage();
   $('menu').innerHTML = menu.map((m,i)=>{
-    const sub = m.key==='lib' ? '등록된 재료 '+lib.length+'개'
+    const sub = m.key==='lib' ? (lowStockList().length ? lowStockList().length+'개 모자라요' : '등록된 재료 '+lib.length+'개')
               : m.key==='sales' ? (unpaid().length ? '받을 돈 '+won(unpaidSum())+'원' : '이번 달 '+monthSales(ym(new Date())).length+'건')
               : m.key==='making' ? (making().length ? '만들 것 '+making().length+'건' : '지금은 없어요')
               : m.key==='record' ? '기록한 작품 '+works.length+'개'
@@ -1183,9 +1213,10 @@ let libOpen = null;
 let libClosed = {};
 function libRow(l, i, canMove){
   const u0 = libUnit(l);
-  const unitPrice = u0.unit>0
-    ? esc(l.unit)+'당 '+perUnit(u0.unit)+'원' + (libBuys(l).length>1 ? ' · '+libBuys(l).length+'회' : '')
-    : '단가 미입력';
+  const unitPrice = (u0.unit>0 ? esc(l.unit)+'당 '+perUnit(u0.unit)+'원' : '단가 미입력') +
+    (n(l.lowAt)>0 || n(l.used)>0 || n(l.stockAdj)
+      ? '  ·  <span class="'+(libLow(l)?'mg low':'')+'">남은 '+perUnit(libStock(l))+esc(l.unit)+(libLow(l)?' ⚠':'')+'</span>'
+      : '');
   const open = libOpen === l.id;
   const pic = (l.photos||[])[0];
   let h = '<div class="libitem" data-id="'+l.id+'">' +
@@ -1212,10 +1243,19 @@ function libRow(l, i, canMove){
         '<select data-f="unit" style="flex:1">'+UNITS.map(u=>'<option'+(u===l.unit?' selected':'')+'>'+u+'</option>').join('')+'</select>' +
         '<span style="font-size:12px;color:var(--sub);flex:0 0 auto">기준</span>' +
         '<select data-f="basis" style="flex:1">' +
-          [['recent','최근 구매가'],['avg','전체 평균']].map(([k,lb])=>
+          BASES.map(([k,lb])=>
             '<option value="'+k+'"'+((l.basis||'recent')===k?' selected':'')+'>'+lb+'</option>').join('') +
         '</select>' +
       '</div>' +
+      ((l.basis||'recent')==='fixed'
+        ? '<div class="row" style="margin-bottom:8px">' +
+            '<span style="font-size:12px;color:var(--sub);flex:0 0 auto">기준값</span>' +
+            '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-f="fixedUnit" placeholder="30000" value="'+esc(l.fixedUnit||'')+'"><span class="suf">원</span></div>' +
+            '<span style="font-size:12px;color:var(--sub);flex:0 0 auto">/ '+esc(l.unit)+'</span>' +
+            '<div class="unitwrap" style="max-width:92px"><input class="num" type="text" inputmode="decimal" data-f="warnPct" placeholder="10" value="'+esc(l.warnPct||'')+'"><span class="suf">%</span></div>' +
+          '</div>' +
+          '<div class="hint" style="margin:0 0 8px">구매가가 기준값보다 이 비율 넘게 벌어지면 알려줘요</div>'
+        : '') +
       '<div class="head" style="margin:12px 0 6px">' +
         '<span class="cap">구매 이력</span><button class="link" data-buyadd>+ 구매 추가</button>' +
       '</div>' +
@@ -1225,8 +1265,11 @@ function libRow(l, i, canMove){
         '<div class="oitem" data-bi="'+bi+'">' +
           '<div class="row" style="margin-bottom:8px">' +
             '<input type="date" data-bf="date" value="'+esc(b.date||'')+'" style="flex:1;border:1px solid var(--line);background:#FBFAFD;border-radius:12px;padding:9px;font-size:14px;font-weight:600;color:var(--ink)">' +
-            (k===0 && (l.basis||'recent')==='recent' && n(b.qty)>0
-              ? '<span class="badge" style="background:var(--teal);flex:0 0 auto">쓰는 값</span>' : '') +
+            (((l.basis||'recent')==='recent' && k===0 && n(b.qty)>0) ||
+             ((l.basis||'recent')==='pick' && (l.pickId===b.id || (!l.pickId && k===0)))
+              ? '<span class="badge" style="background:var(--teal);flex:0 0 auto">쓰는 값</span>'
+              : ((l.basis||'recent')==='pick' && n(b.qty)>0
+                  ? '<button class="chip" data-bpick style="flex:0 0 auto;padding:5px 12px;font-size:12px">이 값 쓰기</button>' : '')) +
             '<button class="x" data-bdel>×</button>' +
           '</div>' +
           '<div class="row">' +
@@ -1234,13 +1277,28 @@ function libRow(l, i, canMove){
             '<span style="color:var(--sub);font-size:13px">에</span>' +
             '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-bf="qty" placeholder="250" value="'+esc(b.qty)+'"><span class="suf">'+esc(l.unit)+'</span></div>' +
           '</div>' +
-          '<div class="each" style="margin-top:6px">'+(n(b.qty)>0 ? esc(l.unit)+'당 '+perUnit(n(b.cost)/n(b.qty))+'원' : '')+'</div>' +
+          '<div class="each" style="margin-top:6px">' +
+            (n(b.qty)>0 ? esc(l.unit)+'당 '+perUnit(n(b.cost)/n(b.qty))+'원' : '') +
+            ((()=>{ const g = buyGap(l,b);
+               if(g===null) return '';
+               const lim = n(l.warnPct) || 10;
+               if(Math.abs(g) < lim) return '  ·  기준값과 비슷해요';
+               return '  ·  <span class="mg '+(g>0?'low':'ok')+'">기준보다 '+Math.abs(g).toFixed(0)+'% '+(g>0?'비싸요 ⚠':'싸요')+'</span>';
+             })()) +
+          '</div>' +
         '</div>').join('') +
       '<div class="total" style="padding:4px 0 12px">' +
-        '<span style="font-size:13px;color:var(--sub);font-weight:600">' +
-          ((l.basis||'recent')==='avg' ? '전체 평균' : '최근 구매가') + '</span>' +
+        '<span style="font-size:13px;color:var(--sub);font-weight:600">'+esc(libUnit(l).label || '단가')+'</span>' +
         '<span style="color:var(--teal)">'+(libUnit(l).unit>0 ? esc(l.unit)+'당 '+perUnit(libUnit(l).unit)+'원' : '-')+'</span>' +
       '</div>' +
+      '<div class="head" style="margin:6px 0 8px"><span class="cap">남은 재고</span>' +
+        '<span style="font-size:11.5px;color:var(--sub)">구매 '+perUnit(libBought(l))+esc(l.unit)+' · 사용 '+perUnit(n(l.used))+esc(l.unit)+'</span></div>' +
+      '<div class="row" style="margin-bottom:8px">' +
+        '<div class="unitwrap"><input class="num" type="text" inputmode="decimal" data-f="stockNow" placeholder="0" value="'+esc(perUnit(libStock(l)))+'"><span class="suf">'+esc(l.unit)+'</span></div>' +
+        '<span style="font-size:12px;color:var(--sub);flex:0 0 auto">이 아래면 알림</span>' +
+        '<div class="unitwrap" style="max-width:110px"><input class="num" type="text" inputmode="decimal" data-f="lowAt" placeholder="0" value="'+esc(l.lowAt||'')+'"><span class="suf">'+esc(l.unit)+'</span></div>' +
+      '</div>' +
+      '<div class="hint" style="margin:0 0 10px">세어보고 다르면 왼쪽 칸을 고치면 맞춰져요</div>' +
       '<div class="row" style="margin-bottom:10px">' +
         '<span style="font-size:12px;color:var(--sub);flex:0 0 auto">분류</span>' +
         '<select data-f="group" style="flex:1">' +
@@ -1315,6 +1373,12 @@ function libChanged(e){
   }
   const f = e.target.dataset.f;
   if(!f) return;
+  if(f === 'stockNow'){
+    /* 세어본 값으로 맞추기 */
+    l.stockAdj = n(e.target.value) - (libBought(l) - n(l.used));
+    queueSave(); renderHome();
+    return;
+  }
   l[f] = e.target.value;
   const hd = el.querySelector('.lname');
   if(hd) hd.textContent = l.name || '이름 없음';
@@ -1334,7 +1398,9 @@ function libChanged(e){
   }
   if(f==='palette') l.paletteSet = true;
   if(f==='group'){ l.groupSet = true; renderLib(); }
-  if(f==='basis'){ renderLib(); renderMats(); calc(); }
+  if(f==='basis' || f==='fixedUnit' || f==='warnPct'){ renderMats(); calc(); }
+  if(f==='basis'){ renderLib(); }
+  if(f==='lowAt'){ renderHome(); }
   if(f==='name' || f==='unit' || f==='palette') renderMats();
   queueSave();
 }
@@ -1363,6 +1429,19 @@ $('libs').addEventListener('click', e=>{
     l.buys = JSON.parse(JSON.stringify(libBuys(l)));
     l.buys.push({id:uid(), date:today(), cost:'', qty:''});
     renderLib(); renderMats(); calc(); queueSave(); return;
+  }
+  const pickB = e.target.closest('[data-bpick]');
+  if(pickB){
+    const el0 = e.target.closest('.libitem');
+    const l = libOf(el0.dataset.id);
+    const bi = +e.target.closest('[data-bi]').dataset.bi;
+    const b = libBuys(l)[bi];
+    if(b){
+      if(!b.id){ l.buys = JSON.parse(JSON.stringify(libBuys(l))); l.buys[bi].id = uid(); }
+      l.pickId = (l.buys ? l.buys[bi].id : b.id);
+      renderLib(); renderMats(); calc(); queueSave();
+    }
+    return;
   }
   const delB = e.target.closest('[data-bdel]');
   if(delB){
@@ -1414,7 +1493,7 @@ $('libs').addEventListener('click', e=>{
   renderLib(); renderMats(); queueSave();
 });
 $('btnLibAdd').addEventListener('click', ()=>{
-  const item = {id:uid(), name:'', unit:'m', cost:'', qty:'', palette:'none', group:'other', basis:'recent', buys:[{id:uid(), date:today(), cost:'', qty:''}]};
+  const item = {id:uid(), name:'', unit:'m', cost:'', qty:'', palette:'none', group:'other', basis:'recent', buys:[{id:uid(), date:today(), cost:'', qty:''}], used:0, stockAdj:0, lowAt:''};
   lib.push(item); libOpen = item.id; $('libSearch').value = '';
   renderLib(); renderMats(); queueSave();
 });
@@ -1453,8 +1532,12 @@ function renderMats(){
         : '<div class="hint" style="margin:0 0 4px">위에서 재료를 고르면 사용량 칸이 나와요.</div>');
     if(!m.libId){ el.innerHTML = html; box.appendChild(el); return; }
     if(picked){
-      html += '<div class="row" style="margin-bottom:8px"><span class="lab">구매</span>' +
-              '<span class="buyinfo">'+won(r.cost)+'원에 '+esc(r.qty)+esc(r.unit)+'</span></div>';
+      const uu = libUnit(lrec);
+      html += '<div class="row" style="margin-bottom:8px"><span class="lab">단가</span>' +
+              '<span class="buyinfo">' + esc(uu.label || '구매') + '  ' +
+              (uu.unit>0 ? esc(r.unit)+'당 '+perUnit(uu.unit)+'원' : '-') +
+              (libLow(lrec) ? '  ·  <span class="mg low">남은 '+perUnit(libStock(lrec))+esc(r.unit)+' ⚠</span>' : '') +
+              '</span></div>';
     }else{
       html +=
         '<div class="row" style="margin-bottom:8px">' +
@@ -2812,13 +2895,21 @@ $('makingList').addEventListener('click', e=>{
   const line = e.target.closest('[data-oix]');
   if(line){
     const it = (x.items||[])[+line.dataset.oix];
-    if(it){ it.done = !it.done; renderMaking(); queueSave(); }
+    if(it){
+      it.done = !it.done;
+      const w = works.find(v=>v.id===x.workId);
+      if(w) useStock(w.data, it.done ? 1 : -1);
+      renderMaking(); renderLib(); renderHome(); queueSave();
+    }
     return;
   }
   if(!e.target.closest('[data-done]')){ openSaleForm(x); return; }
   x.status = 'done';
-  (x.items||[]).forEach(i=>{ i.done = true; });
-  renderMaking(); renderHome(); queueSave(); flash('발송완료로 바꿨어요');
+  const w2 = works.find(v=>v.id===x.workId);
+  (x.items||[]).forEach(i=>{
+    if(!i.done){ i.done = true; if(w2) useStock(w2.data, 1); }
+  });
+  renderMaking(); renderLib(); renderHome(); queueSave(); flash('발송완료로 바꿨어요');
 });
 
 /* 판매 등록 팝업 */
