@@ -162,6 +162,15 @@
   .evt .bar{width:5px;align-self:stretch;border-radius:3px;flex:0 0 auto}
   .cdot2{width:30px;height:30px;border-radius:99px;border:2px solid transparent}
   .cdot2.on{border-color:var(--ink)}
+  .oitem{background:#FAF8FC;border-radius:16px;padding:10px 12px;margin-bottom:8px}
+  .onum{font-size:12px;color:var(--sub);font-weight:700;width:30px;flex:0 0 auto}
+  .obtn{flex:1;display:flex;align-items:center;gap:9px;border:1px solid var(--line);background:#FBFAFD;border-radius:12px;padding:9px 11px;font-size:14.5px;font-weight:600;color:var(--ink);text-align:left}
+  .osw{width:22px;height:22px;border-radius:99px;border:1px solid rgba(42,35,64,.15);flex:0 0 auto;background:#EFEBF4}
+  .oline{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line)}
+  .oline:last-child{border-bottom:0}
+  .otick{width:26px;height:26px;flex:0 0 auto;border:2px solid var(--line);border-radius:9px;background:transparent}
+  .otick.on{background:var(--violet);border-color:var(--violet);color:#fff;font-size:14px;font-weight:800;line-height:22px}
+  .odone{color:var(--sub);text-decoration:line-through}
   .todo{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px dashed var(--line)}
   .todo:last-child{border-bottom:0}
   .tick{width:28px;height:28px;flex:0 0 auto;border:2px solid var(--line);border-radius:9px;background:transparent}
@@ -227,7 +236,7 @@
   <div class="hint" id="usage" style="margin-top:10px"></div>
   <div class="hint">재료 목록만 보내면 상대는 내 단가만 받고, 작품 기록은 넘어가지 않아요. 가져오기는 어떤 파일인지 알아서 구분합니다.</div>
 
-  <div class="ver">매듭기록장 · v53</div>
+  <div class="ver">매듭기록장 · v54</div>
 </section>
 
 <!-- ═══ 작품 목록 ═══ -->
@@ -605,6 +614,13 @@
         </div>
       </div>
     </div>
+
+    <div class="head" style="margin:16px 0 8px">
+      <span class="cap" id="oCap">주문 내용</span>
+      <button class="link" id="oSameAll">같은 색으로 모두 채우기</button>
+    </div>
+    <div id="sItems"></div>
+    <div class="hint" style="margin:2px 0 0">색을 누르면 이 작품에 쓴 실의 색상표가 떠요. 색이 같으면 비워둬도 됩니다.</div>
 
     <div style="font-size:12px;color:var(--sub);margin:14px 0 6px">받은 금액</div>
     <div class="unitwrap"><input class="num" type="text" inputmode="decimal" id="sAmount"><span class="suf">원</span></div>
@@ -1882,18 +1898,44 @@ $('pDel').addEventListener('click', ()=>{
 });
 
 /* ── 색상 고르기 ── */
-let colorTarget = null;
+let colorTarget = null, colorMode = 'mat', colorIdx = 0;
+/* 한 작품이 쓰는 실들의 색상표를 모두 모아서 */
+function workColors(data){
+  const kinds = [];
+  (data && data.materials || []).forEach(m=>{
+    const l = libOf(m.libId);
+    const k = l && l.palette;
+    if(k && k !== 'none' && kinds.indexOf(k) < 0) kinds.push(k);
+  });
+  if(!kinds.length) kinds.push('flat40');
+  const seen = {}, out = [];
+  kinds.forEach(k=>paletteOf(k).forEach(c=>{
+    const key = c.no+'/'+c.name;
+    if(!seen[key]){ seen[key] = 1; out.push(c); }
+  }));
+  return out.sort((a,b)=>a.no-b.no);
+}
 function renderColorGrid(){
-  if(!colorTarget) return;
-  const m = S.materials.find(x=>x.id===colorTarget);
-  const l = libOf(m.libId);
-  const kind = l ? (l.palette || 'none') : 'none';
   const q = $('colorSearch').value.trim();
-  const list = paletteOf(kind).filter(c=> !q || c.name.indexOf(q)>=0 || String(c.no)===q.replace(/^0+/,''));
-  $('colorCap').textContent = (l ? l.name : '색상') + ' 색상 고르기';
+  const hit = c => !q || c.name.indexOf(q)>=0 || String(c.no)===q.replace(/^0+/,'');
+  let list, chosen, cap;
+  if(colorMode === 'sale'){
+    const w = works.find(v=>v.id === (saleEdit ? saleEdit.workId : curId)) || cur();
+    list = workColors(w ? w.data : S).filter(hit);
+    chosen = (saleDraft.items[colorIdx]||{}).color || '';
+    cap = (colorIdx+1) + '번 색상 고르기';
+  }else{
+    if(!colorTarget) return;
+    const m = S.materials.find(x=>x.id===colorTarget); if(!m) return;
+    const l = libOf(m.libId);
+    list = paletteOf(l ? (l.palette || 'none') : 'none').filter(hit);
+    chosen = m.memo || '';
+    cap = (l ? l.name : '색상') + ' 색상 고르기';
+  }
+  $('colorCap').textContent = cap;
   $('colorGrid').innerHTML = list.map(c=>{
     const label = c.no+'. '+c.name;
-    return '<button class="cbtn'+(m.memo===label?' on':'')+'" data-color="'+esc(label)+'">' +
+    return '<button class="cbtn'+(chosen===label?' on':'')+'" data-color="'+esc(label)+'">' +
       '<span class="cdot" style="background:'+c.css+'"></span>' +
       '<span>'+esc(label)+'</span></button>';
   }).join('') || '<div class="hint" style="grid-column:1/-1;margin:0">찾는 색이 없어요. 칸에 직접 적어도 됩니다.</div>';
@@ -1906,6 +1948,7 @@ $('mats').addEventListener('click', e=>{
     return;
   }
   const b = e.target.closest('[data-pick]'); if(!b) return;
+  colorMode = 'mat';
   colorTarget = e.target.closest('.mat').dataset.id;
   $('colorSearch').value = '';
   renderColorGrid();
@@ -1914,12 +1957,20 @@ $('mats').addEventListener('click', e=>{
 $('colorSearch').addEventListener('input', renderColorGrid);
 $('colorGrid').addEventListener('click', e=>{
   const b = e.target.closest('[data-color]'); if(!b) return;
+  if(colorMode === 'sale'){
+    saleDraft.items[colorIdx].color = b.dataset.color;
+    $('colorModal').hidden = true; renderSaleItems(); return;
+  }
   const m = S.materials.find(x=>x.id===colorTarget);
   m.memo = b.dataset.color;
   $('colorModal').hidden = true;
   renderMats(); calc(); queueSave();
 });
 $('colorClear').addEventListener('click', ()=>{
+  if(colorMode === 'sale'){
+    saleDraft.items[colorIdx].color = '';
+    $('colorModal').hidden = true; renderSaleItems(); return;
+  }
   const m = S.materials.find(x=>x.id===colorTarget);
   if(m) m.memo = '';
   $('colorModal').hidden = true;
@@ -1982,6 +2033,8 @@ function renderSales(){
         '<span style="flex:1;min-width:0">' +
           '<span style="font-size:14px;font-weight:700">'+esc(x.name)+' ×'+n(x.qty||1)+'</span><br>' +
           '<span style="font-size:11.5px;color:var(--sub)">'+esc(who || '기록')+'</span>' +
+          (((x.items||[]).filter(i=>i.color).length)
+            ? '<br><span style="font-size:11.5px;color:var(--sub)">'+esc(x.items.map(i=>i.color||'미정').join(', '))+'</span>' : '') +
           (x.memo ? '<br><span style="font-size:11.5px;color:var(--violet)">'+esc(x.memo)+'</span>' : '') +
         '</span>' +
         '<span style="text-align:right">' +
@@ -2589,23 +2642,56 @@ function renderMaking(){
   }
   $('makingList').innerHTML = list.map(x=>{
     const who = [x.customer, x.channel].filter(Boolean).join(' · ');
-    return '<div class="todo" data-id="'+x.id+'">' +
-      '<button class="tick" data-done></button>' +
-      '<span style="flex:1;min-width:0">' +
-        '<span style="font-size:14.5px;font-weight:700">'+esc(x.name)+' ×'+n(x.qty||1)+'</span><br>' +
-        '<span style="font-size:11.5px;color:var(--sub)">'+esc(who || (x.date||''))+'</span>' +
-        (x.memo ? '<br><span style="font-size:11.5px;color:var(--violet)">'+esc(x.memo)+'</span>' : '') +
-      '</span>' +
-      dueBadge(x.due) +
+    const items = x.items || [];
+    const w = works.find(v=>v.id===x.workId);
+    const pal = w ? workColors(w.data) : [];
+    const sw = label => {
+      const c = pal.find(v=>(v.no+'. '+v.name)===label || v.name===label);
+      return c ? c.css : '';
+    };
+    const made = items.filter(i=>i.done).length;
+    return '<div class="todo" data-id="'+x.id+'" style="display:block">' +
+      '<div class="row" style="align-items:flex-start">' +
+        '<button class="tick" data-done></button>' +
+        '<span style="flex:1;min-width:0">' +
+          '<span style="font-size:14.5px;font-weight:700">'+esc(x.name)+' ×'+n(x.qty||1)+'</span><br>' +
+          '<span style="font-size:11.5px;color:var(--sub)">'+esc(who || (x.date||''))+'</span>' +
+          (x.memo ? '<br><span style="font-size:11.5px;color:var(--violet)">'+esc(x.memo)+'</span>' : '') +
+        '</span>' +
+        dueBadge(x.due) +
+      '</div>' +
+      (items.length ?
+        '<div style="margin:8px 0 2px 2px">' +
+          items.map((it,i)=>{
+            const css = sw(it.color);
+            const txt = (it.color || '색상 미정') + (it.memo ? '  ·  '+it.memo : '');
+            return '<div class="oline" data-oix="'+i+'">' +
+              '<button class="otick'+(it.done?' on':'')+'">'+(it.done?'✓':'')+'</button>' +
+              '<span class="osw"'+(css?' style="background:'+css+'"':'')+' ></span>' +
+              '<span class="'+(it.done?'odone':'')+'" style="flex:1;min-width:0;font-size:14px;font-weight:600">'+esc(txt)+'</span>' +
+            '</div>';
+          }).join('') +
+          '<div class="row" style="justify-content:space-between;padding-top:8px">' +
+            '<span style="font-size:12px;color:var(--sub);font-weight:700">'+made+' / '+items.length+' 만듦</span>' +
+            (made===items.length ? '<button class="link" data-done>모두 만듦 · 발송완료로</button>' : '') +
+          '</div>' +
+        '</div>'
+      : '') +
     '</div>';
   }).join('');
 }
 $('makingList').addEventListener('click', e=>{
   const row = e.target.closest('.todo'); if(!row) return;
-  const s0 = sales.find(v=>v.id===row.dataset.id);
-  if(!e.target.closest('[data-done]')){ if(s0) openSaleForm(s0); return; }
-  const x = s0; if(!x) return;
+  const x = sales.find(v=>v.id===row.dataset.id); if(!x) return;
+  const line = e.target.closest('[data-oix]');
+  if(line){
+    const it = (x.items||[])[+line.dataset.oix];
+    if(it){ it.done = !it.done; renderMaking(); queueSave(); }
+    return;
+  }
+  if(!e.target.closest('[data-done]')){ openSaleForm(x); return; }
   x.status = 'done';
+  (x.items||[]).forEach(i=>{ i.done = true; });
   renderMaking(); renderHome(); queueSave(); flash('발송완료로 바꿨어요');
 });
 
@@ -2618,11 +2704,74 @@ function saleChips(){
     .map(([k,l])=>'<button class="chip'+(saleDraft.status===k?' on':'')+'" data-st="'+k+'">'+l+'</button>').join('');
 }
 let saleEdit = null;
+/* 색 이름 → 실제 색 (동그라미용) */
+function colorSwatch(label){
+  if(!label) return '';
+  const w = works.find(v=>v.id === (saleEdit ? saleEdit.workId : curId)) || cur();
+  const hit = workColors(w ? w.data : S).find(c=>(c.no+'. '+c.name) === label || c.name === label);
+  return hit ? hit.css : '';
+}
+/* 그 작품 재료비에서 이미 고른 실 색 (주문 옵션의 기본값) */
+function baseWorkColor(){
+  const w = works.find(v=>v.id === (saleEdit ? saleEdit.workId : curId)) || cur();
+  const data = w ? w.data : S;
+  const m = (data.materials||[]).find(x=>{
+    const l = libOf(x.libId);
+    return l && l.palette && l.palette !== 'none' && (x.memo||'').trim();
+  });
+  return m ? m.memo.trim() : '';
+}
+function syncItems(){
+  const q = Math.max(1, saleDraft.qty||1);
+  saleDraft.items = saleDraft.items || [];
+  const base = baseWorkColor();
+  while(saleDraft.items.length < q) saleDraft.items.push({color:base, memo:'', done:false});
+  if(saleDraft.items.length > q) saleDraft.items = saleDraft.items.slice(0, q);
+}
+function renderSaleItems(){
+  syncItems();
+  $('oCap').textContent = '주문 내용  ' + saleDraft.items.length + '개';
+  $('oSameAll').hidden = saleDraft.items.length < 2;
+  $('sItems').innerHTML = saleDraft.items.map((it,i)=>{
+    const css = colorSwatch(it.color);
+    return '<div class="oitem" data-oi="'+i+'">' +
+      '<div class="row" style="margin-bottom:8px">' +
+        '<span class="onum">'+(i+1)+'번</span>' +
+        '<button class="obtn" data-ocolor>' +
+          '<span class="osw"'+(css?' style="background:'+css+'"':'')+'></span>' +
+          '<span'+(it.color?'':' style="color:var(--sub);font-weight:500"')+'>'+esc(it.color || '색상 고르기')+'</span>' +
+        '</button>' +
+      '</div>' +
+      '<input class="memo" type="text" data-omemo placeholder="받는 사람 · 길이 · 요청 (선택)" value="'+esc(it.memo||'')+'">' +
+    '</div>';
+  }).join('');
+}
+$('sItems').addEventListener('click', e=>{
+  const row = e.target.closest('[data-oi]'); if(!row) return;
+  if(!e.target.closest('[data-ocolor]')) return;
+  colorMode = 'sale'; colorIdx = +row.dataset.oi;
+  $('colorSearch').value = '';
+  renderColorGrid();
+  $('colorModal').hidden = false;
+});
+$('sItems').addEventListener('input', e=>{
+  const row = e.target.closest('[data-oi]'); if(!row) return;
+  if(!e.target.hasAttribute('data-omemo')) return;
+  saleDraft.items[+row.dataset.oi].memo = e.target.value;
+});
+$('oSameAll').addEventListener('click', ()=>{
+  const first = saleDraft.items[0];
+  if(!first || !first.color) return flash('1번 색을 먼저 고르세요');
+  saleDraft.items.forEach(it=>{ it.color = first.color; });
+  renderSaleItems(); flash('모두 '+first.color+'으로 채웠어요');
+});
+
 function openSaleForm(sale){
   saleEdit = sale || null;
   if(sale){
     saleDraft = {qty:n(sale.qty)||1, status:sale.status||'done', channel:sale.channel||'',
-                 unit: (n(sale.amount) / (n(sale.qty)||1)) || 0};
+                 unit: (n(sale.amount) / (n(sale.qty)||1)) || 0,
+                 items: JSON.parse(JSON.stringify(sale.items || []))};
     $('sDate').value = sale.date || today();
     $('sQty').textContent = saleDraft.qty+'개';
     $('sAmount').value = String(n(sale.amount));
@@ -2633,7 +2782,7 @@ function openSaleForm(sale){
     $('saleDel').hidden = false;
   }else{
     const w = cur();
-    saleDraft = {qty:1, status:'done', channel:'', unit:w.price||0};
+    saleDraft = {qty:1, status:'done', channel:'', unit:w.price||0, items:[]};
     $('sDate').value = today();
     $('sQty').textContent = '1개';
     $('sAmount').value = String(w.price||0);
@@ -2644,6 +2793,7 @@ function openSaleForm(sale){
     $('saleDel').hidden = true;
   }
   saleChips();
+  renderSaleItems();
   $('saleModal').hidden = false;
 }
 $('btnSale').addEventListener('click', ()=>openSaleForm(null));
@@ -2662,6 +2812,7 @@ function setSaleQty(v){
   saleDraft.qty = Math.min(999, Math.max(1, v));
   $('sQty').textContent = saleDraft.qty+'개';
   $('sAmount').value = String(saleDraft.unit * saleDraft.qty);
+  renderSaleItems();
 }
 $('sMinus').addEventListener('click', ()=>setSaleQty(saleDraft.qty-1));
 $('sPlus').addEventListener('click', ()=>setSaleQty(saleDraft.qty+1));
@@ -2678,9 +2829,11 @@ $('sStatus').addEventListener('click', e=>{
   saleDraft.status = b.dataset.st; saleChips();
 });
 $('saveSale').addEventListener('click', ()=>{
+  syncItems();
   const vals = {
     date: $('sDate').value || today(),
     qty: saleDraft.qty,
+    items: JSON.parse(JSON.stringify(saleDraft.items)),
     amount: n($('sAmount').value),
     customer: $('sCustomer').value.trim(),
     channel: saleDraft.channel,
